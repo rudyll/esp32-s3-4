@@ -19,6 +19,7 @@ idf_component_register(
         "services/lunar.c"
         "services/lunar_data.c"
         "services/ha_creds.c"
+        "services/ota.c"
         "ui/ui_theme.c"
         "ui/ui_main.c"
         "ui/fonts/lv_font_icons_24.c"
@@ -44,6 +45,8 @@ idf_component_register(
         esp_netif
         esp_http_server
         esp_http_client
+        esp_https_ota
+        app_update
         esp_timer
         esp_websocket_client
         espressif__esp_new_jpeg

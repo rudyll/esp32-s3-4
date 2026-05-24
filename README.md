@@ -24,18 +24,37 @@ Home Assistant WebSocket 集成，iOS 风界面，支持中文。
 # 1. 装 ESP-IDF v5.5.x
 . ~/esp/esp-idf/export.sh
 
-# 2. 复制 secrets 模板，填入你的 HA token / IP
-cp main/secrets.h.example main/secrets.h
-$EDITOR main/secrets.h
-
-# 3. 拉依赖
+# 2. 应用补丁（见 PATCHES.md，否则触摸偶发卡死、I2C bus 挂死）
+# 3. 拉依赖 + 编译
 idf.py reconfigure
+idf.py build
 
-# 4. 应用补丁（见 PATCHES.md，否则触摸偶发卡死、I2C bus 挂死）
-
-# 5. 编译 + 烧录
-idf.py -p /dev/cu.usbmodemXXX flash monitor
+# 4. 首次烧录（USB），分区表改变需要 erase
+idf.py -p /dev/cu.usbmodemXXX erase-flash flash monitor
 ```
+
+## 首次配置（AP 模式）
+
+设备无 HA 凭证 → 自动进 AP 模式（SSID 类似 `SmartDoor-A1B2`）。
+
+1. 手机连接 `SmartDoor-XXXX` 热点
+2. 浏览器开 `192.168.4.1`
+3. 填表：
+   - Wi-Fi SSID / 密码
+   - HA 地址（如 `http://192.168.1.100:8123`）
+   - HA 长期访问令牌（HA 个人主页 → 安全 → 长期访问令牌）
+4. 提交 → 自动重启 → 加入家庭 WiFi + 连接 HA
+
+之后 NVS 保存所有凭证，OTA 不会清除。
+
+## OTA 升级
+
+两种触发：
+- **HA 端**：通过 input_text/event 推 URL（开发中）
+- **设备端**：Door 页右上角空白区域 **长按 5 秒** → 自动从 GitHub Releases latest 拉新固件
+
+固件分发：每次 release 上传 `smart_door_panel.bin` 到本仓库 GitHub Releases。
+设备拉的 URL = `https://github.com/rudyll/esp32-s3-4/releases/latest/download/smart_door_panel.bin`
 
 ## 隐私
 

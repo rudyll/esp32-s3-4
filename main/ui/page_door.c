@@ -9,6 +9,7 @@
 #include "page_door.h"
 #include "ui_theme.h"
 #include "door_control.h"
+#include "../services/ota.h"
 #include "esp_log.h"
 
 static const char *TAG = "page_door";
@@ -20,10 +21,17 @@ static const char *TAG = "page_door";
 #define LOCK_SHACKLE_THICK  6        /* 锁环线宽 */
 #define LOCK_BODY_RADIUS    8
 #define FEEDBACK_MS         1500
+#define OTA_LONG_PRESS_SEC  5    /* 长按多少秒触发 OTA */
 
 static lv_obj_t *s_btn = NULL;
 static lv_obj_t *s_lock_body = NULL;
 static lv_obj_t *s_lock_shackle = NULL;
+static lv_obj_t *s_ota_overlay = NULL;
+static lv_obj_t *s_ota_progress_bar = NULL;
+static lv_obj_t *s_ota_progress_lbl = NULL;
+static lv_obj_t *s_ota_status_lbl   = NULL;
+static lv_timer_t *s_longpress_timer = NULL;
+static int s_press_secs = 0;
 static lv_obj_t *s_keyhole = NULL;
 static lv_obj_t *s_hint = NULL;
 
@@ -59,6 +67,115 @@ static void on_clicked(lv_event_t *e)
 
     lv_timer_t *t = lv_timer_create(reset_feedback_timer_cb, FEEDBACK_MS, NULL);
     lv_timer_set_repeat_count(t, 1);
+}
+
+/* ---------- OTA overlay：长按触发后显示进度 ---------- */
+
+static const char *ota_state_text(ota_state_t s)
+{
+    switch (s) {
+    case OTA_STATE_CONNECTING:  return "连接服务器";
+    case OTA_STATE_DOWNLOADING: return "下载中";
+    case OTA_STATE_VERIFYING:   return "验证";
+    case OTA_STATE_REBOOTING:   return "重启";
+    case OTA_STATE_ERROR:       return "失败";
+    default:                    return "";
+    }
+}
+
+static void ota_poll_cb(lv_timer_t *t)
+{
+    (void)t;
+    if (!s_ota_overlay) return;
+    ota_state_t st = ota_get_state();
+    int pct = ota_get_progress();
+    lv_bar_set_value(s_ota_progress_bar, pct, LV_ANIM_OFF);
+    lv_label_set_text_fmt(s_ota_progress_lbl, "%d%%", pct);
+    if (st == OTA_STATE_ERROR) {
+        lv_label_set_text_fmt(s_ota_status_lbl, "失败：%s", ota_get_message());
+    } else {
+        lv_label_set_text(s_ota_status_lbl, ota_state_text(st));
+    }
+}
+
+static void show_ota_overlay(lv_obj_t *parent)
+{
+    if (s_ota_overlay) return;
+    s_ota_overlay = lv_obj_create(lv_screen_active());
+    lv_obj_remove_style_all(s_ota_overlay);
+    lv_obj_set_size(s_ota_overlay, SCREEN_W, SCREEN_H);
+    lv_obj_align(s_ota_overlay, LV_ALIGN_TOP_LEFT, 0, 0);
+    lv_obj_set_style_bg_color(s_ota_overlay, ui_theme_color_bg(), 0);
+    lv_obj_set_style_bg_opa(s_ota_overlay, LV_OPA_COVER, 0);
+    lv_obj_remove_flag(s_ota_overlay, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_move_foreground(s_ota_overlay);
+
+    lv_obj_t *title = lv_label_create(s_ota_overlay);
+    lv_label_set_text(title, "固件升级中");
+    lv_obj_set_style_text_font(title, FONT_CJK, 0);
+    lv_obj_set_style_text_letter_space(title, CJK_LETTER_SPACE, 0);
+    lv_obj_set_style_text_color(title, ui_theme_color_text(), 0);
+    lv_obj_align(title, LV_ALIGN_CENTER, 0, -80);
+
+    s_ota_progress_bar = lv_bar_create(s_ota_overlay);
+    lv_obj_set_size(s_ota_progress_bar, 320, 8);
+    lv_obj_align(s_ota_progress_bar, LV_ALIGN_CENTER, 0, -20);
+    lv_bar_set_range(s_ota_progress_bar, 0, 100);
+    lv_obj_set_style_bg_color(s_ota_progress_bar, ui_theme_color_divider(), 0);
+    lv_obj_set_style_bg_color(s_ota_progress_bar, COLOR_ACCENT, LV_PART_INDICATOR);
+    lv_obj_set_style_radius(s_ota_progress_bar, 4, LV_PART_INDICATOR);
+
+    s_ota_progress_lbl = lv_label_create(s_ota_overlay);
+    lv_label_set_text(s_ota_progress_lbl, "0%");
+    lv_obj_set_style_text_font(s_ota_progress_lbl, FONT_DIGITS_MD, 0);
+    lv_obj_set_style_text_color(s_ota_progress_lbl, COLOR_ACCENT, 0);
+    lv_obj_align(s_ota_progress_lbl, LV_ALIGN_CENTER, 0, 10);
+
+    s_ota_status_lbl = lv_label_create(s_ota_overlay);
+    lv_label_set_text(s_ota_status_lbl, "连接服务器");
+    lv_obj_set_style_text_font(s_ota_status_lbl, FONT_CJK_SMALL, 0);
+    lv_obj_set_style_text_letter_space(s_ota_status_lbl, CJK_LETTER_SPACE, 0);
+    lv_obj_set_style_text_color(s_ota_status_lbl, ui_theme_color_text_sub(), 0);
+    lv_obj_align(s_ota_status_lbl, LV_ALIGN_CENTER, 0, 50);
+
+    /* 250ms 轮询 OTA 状态 */
+    lv_timer_create(ota_poll_cb, 250, NULL);
+    (void)parent;
+}
+
+/* ---------- 长按 OTA 触发 ---------- */
+
+static void longpress_tick(lv_timer_t *t)
+{
+    s_press_secs++;
+    ESP_LOGI(TAG, "OTA long-press %d/%d", s_press_secs, OTA_LONG_PRESS_SEC);
+    if (s_press_secs >= OTA_LONG_PRESS_SEC) {
+        lv_timer_delete(t);
+        s_longpress_timer = NULL;
+        s_press_secs = 0;
+        ESP_LOGI(TAG, "Triggering OTA from long-press");
+        show_ota_overlay(NULL);
+        ota_start(OTA_LATEST_URL);
+    }
+}
+
+static void on_hot_press(lv_event_t *e)
+{
+    (void)e;
+    if (s_longpress_timer) lv_timer_delete(s_longpress_timer);
+    s_press_secs = 0;
+    s_longpress_timer = lv_timer_create(longpress_tick, 1000, NULL);
+}
+
+static void on_hot_release(lv_event_t *e)
+{
+    (void)e;
+    if (s_longpress_timer) {
+        lv_timer_delete(s_longpress_timer);
+        s_longpress_timer = NULL;
+        ESP_LOGI(TAG, "OTA long-press canceled (released early at %d s)", s_press_secs);
+    }
+    s_press_secs = 0;
 }
 
 void page_door_create(lv_obj_t *parent)
@@ -132,5 +249,16 @@ void page_door_create(lv_obj_t *parent)
 
     lv_obj_add_event_cb(s_btn, on_clicked, LV_EVENT_CLICKED, NULL);
 
-    ESP_LOGI(TAG, "Door page created (centered %dx%d button)", BTN_SIZE, BTN_SIZE);
+    /* 右上角 80×80 透明热区，长按 5 秒触发 OTA。
+     * 单击不响应任何事件（只长按生效），避免误触。 */
+    lv_obj_t *hot = lv_obj_create(parent);
+    lv_obj_remove_style_all(hot);
+    lv_obj_set_size(hot, 80, 80);
+    lv_obj_align(hot, LV_ALIGN_TOP_RIGHT, 0, 0);
+    lv_obj_set_style_bg_opa(hot, LV_OPA_TRANSP, 0);
+    lv_obj_add_flag(hot, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(hot, on_hot_press,   LV_EVENT_PRESSED, NULL);
+    lv_obj_add_event_cb(hot, on_hot_release, LV_EVENT_RELEASED, NULL);
+
+    ESP_LOGI(TAG, "Door page created (centered %dx%d button + OTA hot corner)", BTN_SIZE, BTN_SIZE);
 }

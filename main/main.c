@@ -28,6 +28,7 @@
 #include "services/boot_orchestrator.h"
 #include "services/sd_card.h"
 #include "services/ha_creds.h"
+#include "services/ota.h"
 
 static const char *TAG = "main";
 
@@ -90,6 +91,9 @@ void app_main(void)
     /* HA 凭证从 NVS 装载（首次开机或被擦过为空）。
      * 注：HA URL/token 不再编译进固件，全运行时从 NVS 取，保证 OTA 安全。 */
     ha_creds_init();
+
+    /* OTA：标记当前 app 已验证（取消 rollback 计时），打印版本 */
+    ota_init();
 
     /* 配齐 = WiFi 凭证 + HA URL/token 都有。任一缺失 → 进 AP 配网。 */
     bool has_wifi = wifi_manager_has_credentials();
