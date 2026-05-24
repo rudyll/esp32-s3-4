@@ -1,0 +1,26 @@
+# 凭证（绝不入仓）
+main/secrets.h
+
+# 构建产物
+build/
+sdkconfig.old
+
+# IDF 组件管理器自动拉取的依赖（体积大、可通过 idf_component.yml 重生成）
+managed_components/
+
+# macOS
+.DS_Store
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*~
+
+# Python 缓存
+__pycache__/
+*.pyc
+
+# 字体源 TTF/OTF 文件（巨大，已嵌入 lv_font_*.c 不需要源）
+main/ui/fonts/*.ttf
+main/ui/fonts/*.otf
