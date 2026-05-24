@@ -32,6 +32,7 @@ static lv_obj_t *s_ota_progress_lbl = NULL;
 static lv_obj_t *s_ota_status_lbl   = NULL;
 static lv_timer_t *s_longpress_timer = NULL;
 static int s_press_secs = 0;
+static lv_obj_t *s_longpress_hint = NULL;  /* 按住时显示在屏幕中央的倒计时 */
 static lv_obj_t *s_keyhole = NULL;
 static lv_obj_t *s_hint = NULL;
 
@@ -143,16 +144,43 @@ static void show_ota_overlay(lv_obj_t *parent)
     (void)parent;
 }
 
-/* ---------- 长按 OTA 触发 ---------- */
+/* ---------- 长按 OTA 触发（含可见进度提示） ---------- */
+
+static void hide_longpress_hint(void)
+{
+    if (s_longpress_hint) {
+        lv_obj_delete(s_longpress_hint);
+        s_longpress_hint = NULL;
+    }
+}
+
+static void show_longpress_hint(int secs_left)
+{
+    if (!s_longpress_hint) {
+        s_longpress_hint = lv_label_create(lv_screen_active());
+        lv_obj_set_style_text_font(s_longpress_hint, FONT_CJK, 0);
+        lv_obj_set_style_text_letter_space(s_longpress_hint, CJK_LETTER_SPACE, 0);
+        lv_obj_set_style_text_color(s_longpress_hint, COLOR_ACCENT, 0);
+        lv_obj_set_style_bg_color(s_longpress_hint, ui_theme_color_card(), 0);
+        lv_obj_set_style_bg_opa(s_longpress_hint, LV_OPA_COVER, 0);
+        lv_obj_set_style_pad_all(s_longpress_hint, 16, 0);
+        lv_obj_set_style_radius(s_longpress_hint, 16, 0);
+        lv_obj_align(s_longpress_hint, LV_ALIGN_CENTER, 0, 0);
+        lv_obj_move_foreground(s_longpress_hint);
+    }
+    lv_label_set_text_fmt(s_longpress_hint, "更新固件 %ds...", secs_left);
+}
 
 static void longpress_tick(lv_timer_t *t)
 {
     s_press_secs++;
     ESP_LOGI(TAG, "OTA long-press %d/%d", s_press_secs, OTA_LONG_PRESS_SEC);
+    show_longpress_hint(OTA_LONG_PRESS_SEC - s_press_secs);
     if (s_press_secs >= OTA_LONG_PRESS_SEC) {
         lv_timer_delete(t);
         s_longpress_timer = NULL;
         s_press_secs = 0;
+        hide_longpress_hint();
         ESP_LOGI(TAG, "Triggering OTA from long-press");
         show_ota_overlay(NULL);
         ota_start(OTA_LATEST_URL);
@@ -162,8 +190,10 @@ static void longpress_tick(lv_timer_t *t)
 static void on_hot_press(lv_event_t *e)
 {
     (void)e;
+    ESP_LOGI(TAG, "OTA hot area PRESSED");
     if (s_longpress_timer) lv_timer_delete(s_longpress_timer);
     s_press_secs = 0;
+    show_longpress_hint(OTA_LONG_PRESS_SEC);
     s_longpress_timer = lv_timer_create(longpress_tick, 1000, NULL);
 }
 
@@ -173,9 +203,10 @@ static void on_hot_release(lv_event_t *e)
     if (s_longpress_timer) {
         lv_timer_delete(s_longpress_timer);
         s_longpress_timer = NULL;
-        ESP_LOGI(TAG, "OTA long-press canceled (released early at %d s)", s_press_secs);
+        ESP_LOGI(TAG, "OTA long-press canceled (released at %d s)", s_press_secs);
     }
     s_press_secs = 0;
+    hide_longpress_hint();
 }
 
 void page_door_create(lv_obj_t *parent)

@@ -498,6 +498,18 @@ esp_err_t ha_ws_start(void)
     return ESP_OK;
 }
 
+esp_err_t ha_ws_stop(void)
+{
+    if (!s_client) return ESP_OK;
+    ESP_LOGI(TAG, "stopping WS client (releasing TLS context)");
+    esp_websocket_client_stop(s_client);
+    esp_websocket_client_destroy(s_client);
+    s_client = NULL;
+    atomic_store(&s_state, HA_WS_DISCONNECTED);
+    if (s_state_cb) s_state_cb(HA_WS_DISCONNECTED, s_state_cb_user);
+    return ESP_OK;
+}
+
 esp_err_t ha_ws_call_service(const char *domain, const char *service, const char *entity_id)
 {
     if (!domain || !service) return ESP_ERR_INVALID_ARG;

@@ -32,6 +32,10 @@ typedef void (*ha_ws_state_cb_t)(ha_ws_state_t state, void *user_data);
 /* 启动 WS 客户端（必须在 wifi 已连上后调用，内部自带重连） */
 esp_err_t ha_ws_start(void);
 
+/* 停掉 WS 客户端并释放 TLS 上下文（OTA 等需要大块 internal heap 的场景前调）。
+ * 调用后状态会变成 HA_WS_DISCONNECTED，需要 ha_ws_start() 才能恢复。 */
+esp_err_t ha_ws_stop(void);
+
 /* 调用 HA service：
  *   ha_ws_call_service("light", "turn_off", "light.deng_guang")
  *   ha_ws_call_service("scene", "turn_on", "scene.ke_ting_hui_jia_mo_shi")

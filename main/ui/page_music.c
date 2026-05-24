@@ -37,7 +37,8 @@ static lv_obj_t *s_state_label = NULL;
 static lv_obj_t *s_title_label = NULL;
 static lv_obj_t *s_artist_label = NULL;
 static lv_obj_t *s_play_icon = NULL;   /* 中央按钮图标，根据 state 切换 ▶/❚❚ */
-static lv_obj_t *s_volume_slider = NULL;
+static lv_obj_t *s_volume_minus = NULL;
+static lv_obj_t *s_volume_plus  = NULL;
 static lv_obj_t *s_volume_label = NULL;
 static lv_obj_t *s_mute_icon = NULL;   /* 喇叭图标，可点击切换 mute */
 static lv_obj_t *s_progress_bar = NULL;
@@ -96,11 +97,10 @@ static void poll_ui_cb(lv_timer_t *t)
     lv_label_set_text(s_title_label,  (title  && title[0])  ? title  : "");
     lv_label_set_text(s_artist_label, (artist && artist[0]) ? artist : "");
 
-    /* 音量：不在用户拖动期间才从外部同步，否则会跳回 */
+    /* 音量从外部同步（每次点击 ± 按钮才发包，不再用 slider 高频更新） */
     float vol = media_state_get_volume();
-    if (vol >= 0 && !lv_obj_has_state(s_volume_slider, LV_STATE_PRESSED)) {
+    if (vol >= 0) {
         int v = (int)(vol * 100 + 0.5f);
-        lv_slider_set_value(s_volume_slider, v, LV_ANIM_OFF);
         lv_label_set_text_fmt(s_volume_label, "%d%%", v);
     }
 
@@ -155,18 +155,18 @@ static void on_shuffle_click(lv_event_t *e)
     media_state_set_shuffle(!now_on);
 }
 
-static void on_slider_change(lv_event_t *e)
+static void on_vol_step(lv_event_t *e)
 {
-    (void)e;
-    int v = lv_slider_get_value(s_volume_slider);
+    int delta = (int)(intptr_t)lv_event_get_user_data(e);   /* +5 / -5 */
+    float vol = media_state_get_volume();
+    if (vol < 0) vol = 0;
+    int v = (int)(vol * 100 + 0.5f) + delta;
+    if (v < 0) v = 0;
+    if (v > 100) v = 100;
+    /* 立即反映到 UI（不等 HA 回推） */
+    media_state_set_volume(v / 100.0f);
     lv_label_set_text_fmt(s_volume_label, "%d%%", v);
-}
-
-static void on_slider_released(lv_event_t *e)
-{
-    (void)e;
-    int v = lv_slider_get_value(s_volume_slider);
-    ha_ws_set_volume(ENT_VOLUME, v / 100.0f);   /* 控制 AVR */
+    ha_ws_set_volume(ENT_VOLUME, v / 100.0f);
 }
 
 /* 创建一个圆形图标按钮，返回按钮内部的 label（用于动态改图标）。
@@ -299,7 +299,6 @@ void page_music_create(lv_obj_t *parent)
     /* 音量行：与控制行同宽（~272 px）。喇叭 icon 左 + slider 中 + 数值右 */
     int vol_y = 326;
     int vol_left_x  = center_x - BTN_SMALL_SIZE - 24;    /* 与最左控制按钮左边对齐 */
-    int vol_right_x = SCREEN_W - vol_left_x;              /* 右对称 */
 
     s_mute_icon = lv_label_create(parent);
     lv_label_set_text(s_mute_icon, LV_SYMBOL_VOLUME_MAX);
@@ -312,24 +311,52 @@ void page_music_create(lv_obj_t *parent)
     lv_obj_add_flag(s_mute_icon, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(s_mute_icon, on_mute_click, LV_EVENT_CLICKED, NULL);
 
-    s_volume_slider = lv_slider_create(parent);
-    lv_slider_set_range(s_volume_slider, 0, 100);
-    lv_slider_set_value(s_volume_slider, 0, LV_ANIM_OFF);
-    lv_obj_set_size(s_volume_slider, vol_right_x - vol_left_x - 80, 8);
-    lv_obj_set_pos(s_volume_slider, vol_left_x + 36, vol_y + 8);
-    lv_obj_set_style_bg_color(s_volume_slider, ui_theme_color_divider(), 0);
-    /* 音量用 SAGE 雾绿 + 大 knob，与上方驼色进度条形成强对比，明确是可拖动 slider */
-    lv_obj_set_style_bg_color(s_volume_slider, COLOR_SAGE, LV_PART_INDICATOR);
-    lv_obj_set_style_bg_color(s_volume_slider, COLOR_SAGE, LV_PART_KNOB);
-    lv_obj_set_style_pad_all(s_volume_slider, 6, LV_PART_KNOB);   /* knob 加大 */
-    lv_obj_add_event_cb(s_volume_slider, on_slider_change,   LV_EVENT_VALUE_CHANGED, NULL);
-    lv_obj_add_event_cb(s_volume_slider, on_slider_released, LV_EVENT_RELEASED,      NULL);
+    /* 音量 - / + 圆形按钮，中间放百分比标签。每次点击 ±5%，单次 WS 包，不会过载。 */
+    int btn_size = 44;
+    int vol_center = SCREEN_W / 2;
 
+    s_volume_minus = lv_obj_create(parent);
+    lv_obj_remove_style_all(s_volume_minus);
+    lv_obj_set_size(s_volume_minus, btn_size, btn_size);
+    lv_obj_set_pos(s_volume_minus, vol_center - 90, vol_y - 6);
+    lv_obj_set_style_radius(s_volume_minus, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(s_volume_minus, ui_theme_color_card(), 0);
+    lv_obj_set_style_bg_opa(s_volume_minus, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(s_volume_minus, COLOR_ACCENT, LV_STATE_PRESSED);
+    lv_obj_set_style_border_width(s_volume_minus, 0, 0);
+    lv_obj_add_flag(s_volume_minus, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_t *minus_lbl = lv_label_create(s_volume_minus);
+    lv_label_set_text(minus_lbl, LV_SYMBOL_MINUS);
+    lv_obj_set_style_text_font(minus_lbl, FONT_BODY, 0);
+    lv_obj_set_style_text_color(minus_lbl, ui_theme_color_text(), 0);
+    lv_obj_set_style_text_color(minus_lbl, lv_color_hex(0xFFFFFF), LV_STATE_PRESSED);
+    lv_obj_center(minus_lbl);
+    lv_obj_add_event_cb(s_volume_minus, on_vol_step, LV_EVENT_CLICKED, (void*)(intptr_t)-5);
+
+    s_volume_plus = lv_obj_create(parent);
+    lv_obj_remove_style_all(s_volume_plus);
+    lv_obj_set_size(s_volume_plus, btn_size, btn_size);
+    lv_obj_set_pos(s_volume_plus, vol_center + 46, vol_y - 6);
+    lv_obj_set_style_radius(s_volume_plus, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(s_volume_plus, ui_theme_color_card(), 0);
+    lv_obj_set_style_bg_opa(s_volume_plus, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(s_volume_plus, COLOR_ACCENT, LV_STATE_PRESSED);
+    lv_obj_set_style_border_width(s_volume_plus, 0, 0);
+    lv_obj_add_flag(s_volume_plus, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_t *plus_lbl = lv_label_create(s_volume_plus);
+    lv_label_set_text(plus_lbl, LV_SYMBOL_PLUS);
+    lv_obj_set_style_text_font(plus_lbl, FONT_BODY, 0);
+    lv_obj_set_style_text_color(plus_lbl, ui_theme_color_text(), 0);
+    lv_obj_set_style_text_color(plus_lbl, lv_color_hex(0xFFFFFF), LV_STATE_PRESSED);
+    lv_obj_center(plus_lbl);
+    lv_obj_add_event_cb(s_volume_plus, on_vol_step, LV_EVENT_CLICKED, (void*)(intptr_t)+5);
+
+    /* 音量数字标签 — 居中显示在两个按钮中间 */
     s_volume_label = lv_label_create(parent);
     lv_label_set_text(s_volume_label, "--%");
     lv_obj_set_style_text_font(s_volume_label, FONT_DIGITS_MD, 0);
     lv_obj_set_style_text_color(s_volume_label, ui_theme_color_text(), 0);
-    lv_obj_align(s_volume_label, LV_ALIGN_TOP_RIGHT, -(vol_left_x), vol_y);
+    lv_obj_align(s_volume_label, LV_ALIGN_TOP_MID, 0, vol_y + 8);
 
     /* 标记 MA 实体为 title/artist/position 的唯一来源（避免 AVR 推送覆盖真歌名） */
     ha_ws_set_metadata_entity(ENT_PLAYER);

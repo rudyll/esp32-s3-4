@@ -84,6 +84,20 @@ static void on_wifi_event(void *arg, esp_event_base_t base, int32_t id, void *da
         ip_event_got_ip_t *e = data;
         ESP_LOGI(TAG, "got IP " IPSTR, IP2STR(&e->ip_info.ip));
         s_retry_count = 0;
+
+        /* DHCP 下发的 DNS 可能是 Surge fake IP（198.18.x.x）或其他无法直连的地址。
+         * 强制覆盖成国内公共 DNS：阿里 223.5.5.5 + DNSPod 119.29.29.29。 */
+        esp_netif_t *netif = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+        if (netif) {
+            esp_netif_dns_info_t dns1 = { .ip = { .u_addr.ip4.addr = ESP_IP4TOADDR(223, 5, 5, 5),
+                                                  .type = ESP_IPADDR_TYPE_V4 } };
+            esp_netif_dns_info_t dns2 = { .ip = { .u_addr.ip4.addr = ESP_IP4TOADDR(119, 29, 29, 29),
+                                                  .type = ESP_IPADDR_TYPE_V4 } };
+            esp_netif_set_dns_info(netif, ESP_NETIF_DNS_MAIN, &dns1);
+            esp_netif_set_dns_info(netif, ESP_NETIF_DNS_BACKUP, &dns2);
+            ESP_LOGI(TAG, "DNS overridden: 223.5.5.5 / 119.29.29.29");
+        }
+
         xEventGroupSetBits(s_wifi_events, BIT_CONNECTED);
     }
 }

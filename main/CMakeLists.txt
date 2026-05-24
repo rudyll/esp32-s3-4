@@ -20,6 +20,7 @@ idf_component_register(
         "services/lunar_data.c"
         "services/ha_creds.c"
         "services/ota.c"
+        "services/web_admin.c"
         "ui/ui_theme.c"
         "ui/ui_main.c"
         "ui/fonts/lv_font_icons_24.c"
@@ -54,4 +55,5 @@ idf_component_register(
         sdmmc
         json
         nvs_flash
+        mbedtls
 )

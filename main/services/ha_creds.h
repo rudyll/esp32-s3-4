@@ -22,6 +22,7 @@ extern "C" {
 
 #define HA_URL_MAX     96
 #define HA_TOKEN_MAX   260
+#define ADMIN_PWD_MAX  64
 
 /* 启动时调一次，从 NVS 装载到内存 */
 esp_err_t ha_creds_init(void);
@@ -45,6 +46,11 @@ esp_err_t ha_creds_save(const char *url, const char *token);
 
 /* 测试 / 重置用：清空 NVS 里的 HA 凭证 */
 esp_err_t ha_creds_erase(void);
+
+/* Web 管理后台密码（HTTP Basic Auth，username 固定为 admin）。
+ * 空 = 未设置（web 后台进入 "需设置密码" 模式）。 */
+const char *admin_password_get(void);
+esp_err_t admin_password_set(const char *pwd);
 
 #ifdef __cplusplus
 }

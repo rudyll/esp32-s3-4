@@ -10,6 +10,7 @@
 #include "time_sync.h"
 #include "ha_ws_client.h"
 #include "bootstrap.h"
+#include "web_admin.h"
 
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
@@ -40,6 +41,10 @@ static void orchestrator_task(void *arg)
         vTaskDelete(NULL);
         return;
     }
+
+    /* WiFi 已连 → 启动 web 管理后台（轻量，启动即返回） */
+    ESP_LOGI(TAG, "T=%ds: web_admin_start", T_WIFI_S);
+    web_admin_start();
 
     /* T=30s — SNTP */
     vTaskDelay(pdMS_TO_TICKS((T_TIME_S - T_WIFI_S) * 1000));
