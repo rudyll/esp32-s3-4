@@ -29,8 +29,17 @@
 #include "services/sd_card.h"
 #include "services/ha_creds.h"
 #include "services/ota.h"
+#include "lvgl.h"
 
 static const char *TAG = "main";
+
+/* LVGL 心跳 timer：每 1 秒喂 watchdog，与具体页面无关。
+ * 必须存在，否则配网模式或任何不创建 page_home 的状态下 watchdog 会误判卡死。 */
+static void lvgl_alive_cb(lv_timer_t *t)
+{
+    (void)t;
+    watchdog_kick();
+}
 
 static void init_nvs(void)
 {
@@ -102,6 +111,8 @@ void app_main(void)
     ESP_LOGI(TAG, "creds check: wifi=%d ha=%d → full=%d", has_wifi, has_ha, has_creds);
 
     bsp_display_lock(0);
+    /* 不依赖具体页面的 watchdog 心跳 timer */
+    lv_timer_create(lvgl_alive_cb, 1000, NULL);
     if (has_creds) {
         ESP_LOGI(TAG, "Showing main UI (slow-boot mode)");
         ui_main_init();
